@@ -38,7 +38,7 @@ pi install npm:pi-subagents     # 提供 subagent 工具与 oracle agent
 pi install git:github.com/ArnoldRedman/pi-ai-meeting
 
 # git，钉住某个版本
-pi install git:github.com/ArnoldRedman/pi-ai-meeting@v1.4.1
+pi install git:github.com/ArnoldRedman/pi-ai-meeting@v1.4.2
 
 # npm
 pi install npm:pi-ai-meeting
@@ -84,6 +84,8 @@ pi remove git:github.com/ArnoldRedman/pi-ai-meeting
 
 - 首次运行任何一次 `/ai-meeting:config`（或在无配置时开会）会自动生成一份默认配置：从你已认证的模型里挑最多 4 个**不同模型**（优先当前供应商）作为默认席位。
 - `name` 是席位简称，必须唯一；`note` 只给人看。
+- `name`/`note` 跟着**模型**走、不跟序号走：同一个模型留在会里就保住你的简称和备注；换了模型就回到占位名 `seat` 并清空备注——不会出现某席换了模型还挂着上一个模型的简称。
+- 占位名 `seat` 由 AI 补：**开会前**它按实际模型起一个短代号（如 `gpt-6.1-sol` → `sol`）写回 `name`；**会后**按本场实测（敢不敢改判、耗时、有没有真读材料）给空白的 `note` 写一句自己的观察。前提、模型、档位一个字都不动。
 - 改过模型配置后，在 pi 里按一次 `/model` 重载注册表，否则席位会硬失败（`Unknown subagent model ...`）。
 - 席位数 3–5 合适；同一个模型挂在两个供应商别名下**不算**独立视角。
 
@@ -262,7 +264,7 @@ node tests/config.test.mjs       # 坏配置不被误当成"没配置"，校验�
 
 发 npm 包前留意 `package.json` 的 `files`：新增资源目录（如 `extensions/`）必须加进去，否则 npm 路线装出来的包会缺东西。
 
-发版：改 `package.json` 的 `version` → 提交 → `git tag -a v1.4.1 -m v1.4.1 && git push --tags`；钉版本的用法是 `pi install git:github.com/ArnoldRedman/pi-ai-meeting@v1.4.1`。
+发版：改 `package.json` 的 `version` → 提交 → `git tag -a v1.4.2 -m v1.4.2 && git push --tags`；钉版本的用法是 `pi install git:github.com/ArnoldRedman/pi-ai-meeting@v1.4.2`。
 
 发到 npm 后即可用 `pi install npm:pi-ai-meeting`：
 

@@ -1,6 +1,7 @@
-// 守两件不能退化的事：
-//   1. 坏配置绝不能被当成"没有配置"（否则用户手写的席位/name/note 会被静默覆盖）
+// 守三件不能退化的事：
+//   1. 坏配置绝不能被当成“没有配置”（否则用户手写的席位/name/note 会被静默覆盖）
 //   2. 任何合法 JSON 喂给校验都不许抛异常（raw 编辑器路径会直接把用户的输入喂进来）
+//   3. 重配席位时 name/note 跟模型走，不跟序号走（换模型不继承旧简称和备注，回到占位名 seat）
 //
 //   node tests/config.test.mjs
 import assert from "node:assert/strict";
@@ -17,13 +18,15 @@ const mod = await importTs(
     `const LEVELS = ${grabConst(ext, "LEVELS")};`,
     `const MAX_SEATS = ${grabConst(ext, "MAX_SEATS")};`,
     `const NAME_PATTERN = ${grabConst(ext, "NAME_PATTERN")};`,
+    `const PLACEHOLDER = ${grabConst(ext, "PLACEHOLDER")};`,
     grab(ext, "validateShape"),
     grab(ext, "validate"),
     grab(ext, "readConfig"),
-    "export { validate, readConfig };",
+    grab(ext, "assembleSeats"),
+    "export { validate, readConfig, assembleSeats };",
   ].join("\n"),
 );
-const { validate, readConfig } = mod;
+const { validate, readConfig, assembleSeats } = mod;
 
 // 模型都在注册表里，除非点名说不存在
 const registry = { find: (provider, model) => model !== "missing-model" };
@@ -91,4 +94,34 @@ assert.equal(goodRead.kind, "ok", "正常配置应为 ok");
 assert.equal(goodRead.config.seats.length, 1);
 
 console.log("readConfig 三分正确，坏配置不会被当成没有配置");
+
+// ---- 6) name/note 认模型不认序号：换模型回到占位名，同模型保住旧简称和备注 ----
+const before = [
+  { provider: "zhuzi", model: "deepseek-flash", thinking: "high", name: "astra", note: "前提敏感" },
+  { provider: "zhuzi", model: "gpt-6.1-sol", thinking: "high", name: "ds", note: "推演最狠" },
+];
+// 同模型（哪怕挪了位置）→ 简称和备注都保住
+const kept = assembleSeats([{ provider: "zhuzi", model: "gpt-6.1-sol", thinking: "high" }], before);
+assert.equal(kept[0].name, "ds", "同模型应保住旧简称");
+assert.equal(kept[0].note, "推演最狠", "同模型应保住旧备注");
+// 换模型（沿用原序号）→ 不叫 ds、不带 ds 的备注，回到占位名等 AI 按实际模型取名
+const swapped = assembleSeats([{ provider: "zhuzi", model: "gpt-6.1-sol", thinking: "high" }], [before[0]]);
+assert.equal(swapped[0].name, "seat", `换模型应回到占位名，实际 ${swapped[0].name}`);
+assert.equal(swapped[0].note, undefined, "换模型不该继承旧备注");
+// 没旧席位（新配置）也是占位名，而且多席同叫 seat 是合法的
+const fresh = assembleSeats(before.map(({ provider, model, thinking }) => ({ provider, model, thinking })), []);
+assert.deepEqual(
+  fresh.map((seat) => seat.name),
+  ["seat", "seat"],
+  "新建的席位应全是占位名",
+);
+assert.deepEqual(validate({ seats: fresh }, registry), [], `多个占位名不该报错：${JSON.stringify(validate({ seats: fresh }, registry))}`);
+// 但手写的真实简称仍然不许重名
+assert.ok(
+  validate({ seats: [seat({ name: "sol" }), seat({ model: "m2", name: "seat" }), seat({ model: "m3", name: "sol" })] }, registry).some((p) =>
+    p.includes("重名"),
+  ),
+  "占位名不影响真实简称的去重",
+);
+console.log("name/note 认模型不认序号，换模型回到占位名 seat，真实简称仍去重");
 console.log("config 自检通过");

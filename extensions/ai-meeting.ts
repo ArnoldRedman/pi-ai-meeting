@@ -18,6 +18,9 @@ const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const MAX_SEATS = 8;
 // name 会被会议脚本当 workflow key，key 的合法字符集是它自己的硬约束
 const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+// 占位名：新配置/换过模型的席位不知道自己该叫什么，就写这个，由 AI 首次开会时按实际模型起名
+// 并写回配置。多席同时占位是合法的（会议脚本会把 workflow key 去重成 seat / seat-2）
+const PLACEHOLDER = "seat";
 
 type Seat = {
   provider: string;
@@ -89,7 +92,7 @@ function defaultSeats(registry: ModelRegistry, preferredProvider?: string): Seat
     }
     if (!added) break;
   }
-  return picked.map((seat, index) => ({ ...seat, name: `seat${index + 1}` }));
+  return picked.map((seat) => ({ ...seat, name: PLACEHOLDER }));
 }
 
 // 三种结果分开返回：读不到（missing）/ 读得到但坏了（invalid）/ 正常（ok）
@@ -114,12 +117,15 @@ function readConfig(file: string): ConfigRead {
 }
 
 function describe(config: Config): string {
-  return config.seats
-    .map((seat, index) => {
-      const label = seat.name ? `${index + 1}. ${seat.name}` : `${index + 1}.`;
-      return `${label}  ${seat.provider}/${seat.model}  :${seat.thinking}${seat.note ? `  ${seat.note}` : ""}`;
-    })
-    .join("\n");
+  const lines = config.seats.map((seat, index) => {
+    const shown = seat.name === undefined ? "" : seat.name === PLACEHOLDER ? `${PLACEHOLDER}（占位）` : seat.name;
+    const label = shown ? `${index + 1}. ${shown}` : `${index + 1}.`;
+    return `${label}  ${seat.provider}/${seat.model}  :${seat.thinking}${seat.note ? `  ${seat.note}` : ""}`;
+  });
+  if (config.seats.some((seat) => seat.name === PLACEHOLDER)) {
+    lines.push(`占位名 ${PLACEHOLDER} 会在开会时由 AI 按实际模型改成短代号，并按实测写回 note`);
+  }
+  return lines.join("\n");
 }
 
 function writeConfig(file: string, config: Config): void {
@@ -161,7 +167,7 @@ function validate(config: unknown, registry: ModelRegistry): string[] {
     if (seat.name !== undefined) {
       if (typeof seat.name !== "string" || !NAME_PATTERN.test(seat.name)) {
         problems.push(`${where} 的 name「${seat.name}」只能用字母数字和 . _ -，且以字母数字开头`);
-      } else if (names.has(seat.name)) {
+      } else if (seat.name !== PLACEHOLDER && names.has(seat.name)) {
         problems.push(`${where} 的 name「${seat.name}」和前面的席位重名（会把两席合成一席）`);
       } else {
         names.add(seat.name);
@@ -179,6 +185,23 @@ function validate(config: unknown, registry: ModelRegistry): string[] {
   return problems;
 }
 
+// 把选好的模型配上 name/note。手写的 name/note 认模型不认序号：同一个模型留在会议里就保住
+// 简称和实测备注，换了模型就不继承旧名字——换回占位名，等 AI 首次开会时按实际模型重新取
+function assembleSeats(picked: Array<Omit<Seat, "name" | "note">>, current: Seat[]): Seat[] {
+  const unclaimed = [...current];
+  return picked.map((choice) => {
+    const at = unclaimed.findIndex(
+      (seat) => seat.provider === choice.provider && seat.model === choice.model,
+    );
+    const previous = at >= 0 ? unclaimed.splice(at, 1)[0] : undefined;
+    return {
+      ...choice,
+      name: previous?.name ?? PLACEHOLDER,
+      ...(previous?.note ? { note: previous.note } : {}),
+    };
+  });
+}
+
 // 交互式选席：供应商 → 模型 → 档位，逐席走一遍
 async function pickSeats(ctx: ExtensionCommandContext, current: Seat[]): Promise<Seat[] | undefined> {
   const counts = ["2", "3", "4（推荐）", "5"];
@@ -193,7 +216,7 @@ async function pickSeats(ctx: ExtensionCommandContext, current: Seat[]): Promise
     return undefined;
   }
 
-  const seats: Seat[] = [];
+  const picked: Array<Omit<Seat, "name" | "note">> = [];
   for (let index = 0; index < count; index += 1) {
     const where = `席位 ${index + 1}/${count}`;
     const provider = await ctx.ui.select(`${where}：供应商`, providers);
@@ -209,17 +232,9 @@ async function pickSeats(ctx: ExtensionCommandContext, current: Seat[]): Promise
     const levels = levelsFor(model);
     const level = await ctx.ui.select(`${where}：思考档位（${model.id} 支持这些）`, levels);
     if (!level) return undefined;
-    // 保留手写的 name/note，重配同序号席位时不要丢
-    const previous = current[index];
-    seats.push({
-      provider,
-      model: model.id,
-      thinking: level,
-      name: previous?.name ?? `seat${index + 1}`,
-      ...(previous?.note ? { note: previous.note } : {}),
-    });
+    picked.push({ provider, model: model.id, thinking: level });
   }
-  return seats;
+  return assembleSeats(picked, current);
 }
 
 // 直接编辑 JSON：保存时校验，不合法就带着原文重新打开（draft 是文本，坏配置也能进来修）
