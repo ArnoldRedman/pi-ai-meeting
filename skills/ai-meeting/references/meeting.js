@@ -9,10 +9,11 @@
 //   })
 //
 // args 约定（上限 16 KiB，所以长材料写绝对路径让各席位自己去 read）：
-//   seats: 直接粘贴 ai-meeting.json 里的 seats 数组，别改字段名
-//   brief: 问题单全文（自包含）
-//   cross: true 才跑第二轮匿名互评；审稿/机制挑错/方案选型用 true，纯表态用 false
-//   tag:   可选，只用来在返回值里标记本场会议，例如 "设定-0725"
+//   seats:    直接粘贴 ai-meeting.json 里的 seats 数组，别改字段名
+//   brief:    问题单全文（自包含）
+//   cross:    true 才跑第二轮匿名互评；审稿/机制挑错/方案选型用 true，纯表态用 false
+//   tag:      可选，只用来在返回值里标记本场会议，例如 "设定-0725"
+//   language: 可选，"zh"（默认）或 "en"，控制第二轮交叉质询提示词与返回说明的语言
 //
 // 返回值里每个席位都带第一轮/第二轮的 runId：后续投票轮、验收轮可以拿它 resume，
 // 不必重跑第一轮。
@@ -31,6 +32,7 @@ const brief = typeof args.brief === "string" ? args.brief.trim() : "";
 if (!brief) throw new Error("args.brief 为空：把问题单原文放进 args.brief");
 
 const tag = typeof args.tag === "string" && args.tag.trim() !== "" ? args.tag.trim() : "meeting";
+const lang = args.language === "en" ? "en" : "zh";
 
 function seatKey(seat, index) {
   const name = typeof seat.name === "string" ? seat.name.trim() : "";
@@ -78,11 +80,11 @@ function cleanText(raw) {
     .trim();
 }
 
-// 问题单要求每席最后一行是【结论】<一句话>；抓不到就返回 null，由主持人自己读原文
+// 问题单要求每席最后一行是【结论】<一句话>（英文场为 [Conclusion] <one sentence>）；抓不到就返回 null，由主持人自己读原文
 function stanceOf(text) {
-  const found = text.match(/【结论】[^\n]*/g);
+  const found = text.match(/(?:【结论】|\[Conclusion\])[^\n]*/gi);
   if (!found || found.length === 0) return null;
-  return found[found.length - 1].replace("【结论】", "").trim();
+  return found[found.length - 1].replace(/^(?:【结论】|\[Conclusion\])\s*[:：]?\s*/i, "").trim();
 }
 
 function median(numbers) {
@@ -142,9 +144,13 @@ const summary = {
     turns: median(first.map((row) => row.turns)),
   },
   summariseHint:
-    "按 stance 聚类成方向：按主张的可执行差异分，不按措辞分；票数=席位数量，方向内必须能一句话概括",
+    lang === "en"
+      ? "Cluster stances by actionable difference rather than phrasing; count seats per direction and summarize each in one line"
+      : "按 stance 聚类成方向：按主张的可执行差异分，不按措辞分；票数=席位数量，方向内必须能一句话概括",
   timingNote:
-    "耗时不在返回值里：读每个席位 asyncDir 下 status.json 的 steps[0].durationMs（结构化数据，别去解析 call trace）",
+    lang === "en"
+      ? "Duration is not in the return payload: read steps[0].durationMs from each seat's asyncDir/status.json"
+      : "耗时不在返回值里：读每个席位 asyncDir 下 status.json 的 steps[0].durationMs（结构化数据，别去解析 call trace）",
 };
 
 if (args.cross !== true) return { tag, rounds: 1, ...summary, round1: first };
@@ -154,31 +160,58 @@ const live = [];
 for (let index = 0; index < first.length; index += 1) {
   if (first[index].ok && first[index].runId) live.push(index);
 }
-if (live.length < 2) return { tag, rounds: 1, crossSkipped: "有效席位不足 2 个，跳过交叉质询", ...summary, round1: first };
+if (live.length < 2) {
+  return {
+    tag,
+    rounds: 1,
+    crossSkipped:
+      lang === "en" ? "Fewer than 2 valid seats; skipped cross-examination" : "有效席位不足 2 个，跳过交叉质询",
+    ...summary,
+    round1: first,
+  };
+}
 
 // 第二轮：匿名互评。只喂别家答案、不告诉谁是谁，否则会变成"是我提的我就坚持"
 const LETTERS = "ABCDEFGH";
 
 function packetFor(self) {
-  const head = [
-    "【第二轮：交叉质询】下面是其他几位顾问各自独立给出的答案（已匿名，不告诉你对应谁）。",
-    "你自己是顾问 " + LETTERS[self] + "，你的第一轮答案已从下面略去——你记得它，不用复述。",
-    "",
-  ];
+  const head =
+    lang === "en"
+      ? [
+          "[Round 2: Cross-Examination] Below are independent answers from the other advisors (anonymized).",
+          "You are Advisor " + LETTERS[self] + ". Your Round 1 answer is omitted below — you already know it; do not repeat it.",
+          "",
+        ]
+      : [
+          "【第二轮：交叉质询】下面是其他几位顾问各自独立给出的答案（已匿名，不告诉你对应谁）。",
+          "你自己是顾问 " + LETTERS[self] + "，你的第一轮答案已从下面略去——你记得它，不用复述。",
+          "",
+        ];
   const body = [];
   for (let index = 0; index < first.length; index += 1) {
     if (index === self || !first[index].ok) continue;
-    body.push("--- 顾问 " + LETTERS[index] + " ---", first[index].text, "");
+    const header = lang === "en" ? "--- Advisor " + LETTERS[index] + " ---" : "--- 顾问 " + LETTERS[index] + " ---";
+    body.push(header, first[index].text, "");
   }
-  const tail = [
-    "只回答三点，按编号写：",
-    "1. 你与他们的实质分歧（措辞差异不算分歧，没有就写「无」）",
-    "2. 你被说服了什么（没有就说没有，别为了交卷硬凑）",
-    "3. 你修订后的结论",
-    "如果谁的判断更立得住，直接承认，不要为了保面子硬撑。不要复述他们的答案。",
-    // 第一轮要求过不代表这一轮会给：实测有席位改成写"修订结论"，导致 stance 抽不到
-    "最后一行必须重新写一次：【结论】<你修订后的一句话主张，40 字以内>，后面不要再加内容。",
-  ];
+  const tail =
+    lang === "en"
+      ? [
+          "Answer only these three numbered points:",
+          "1. Substantive disagreements with them (wording differences do not count; write 'None' if none)",
+          "2. What convinced you to change your mind (say 'None' if nothing did; do not force it)",
+          "3. Your revised conclusion",
+          "If someone else's argument holds up better, concede directly instead of defending your first take. Do not restate their answers.",
+          "The final line MUST be: [Conclusion] <your revised one-sentence position, under 30 words>, with nothing after it.",
+        ]
+      : [
+          "只回答三点，按编号写：",
+          "1. 你与他们的实质分歧（措辞差异不算分歧，没有就写「无」）",
+          "2. 你被说服了什么（没有就说没有，别为了交卷硬凑）",
+          "3. 你修订后的结论",
+          "如果谁的判断更立得住，直接承认，不要为了保面子硬撑。不要复述他们的答案。",
+          // 第一轮要求过不代表这一轮会给：实测有席位改成写"修订结论"，导致 stance 抽不到
+          "最后一行必须重新写一次：【结论】<你修订后的一句话主张，40 字以内>，后面不要再加内容。",
+        ];
   return head.concat(body, tail).join("\n");
 }
 
@@ -213,7 +246,9 @@ const retried =
             brief +
             "\n\n========\n\n" +
             packetFor(live[slot]) +
-            "\n\n【你自己的第一轮答案（请在它基础上修订）】\n" +
+            (lang === "en"
+              ? "\n\n[Your Round 1 Answer (revise based on this)]\n"
+              : "\n\n【你自己的第一轮答案（请在它基础上修订）】\n") +
             first[live[slot]].text,
         })),
       );
@@ -255,7 +290,9 @@ return {
     const revised = second && second.ok && second.stance ? second.stance : null;
     return { ...row, stance: revised !== null ? revised : row.stance, stanceRound: revised !== null ? 2 : 1 };
   }),
-  anonymity: seats.map((seat, index) => names[index] + " = 顾问 " + LETTERS[index]).join(" / "),
+  anonymity: seats
+    .map((seat, index) => names[index] + (lang === "en" ? " = Advisor " : " = 顾问 ") + LETTERS[index])
+    .join(" / "),
   round1: first,
   round2: round2,
 };

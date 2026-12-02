@@ -38,7 +38,7 @@ pi install npm:pi-subagents     # 提供 subagent 工具与 oracle agent
 pi install git:github.com/ArnoldRedman/pi-ai-meeting
 
 # git，钉住某个版本
-pi install git:github.com/ArnoldRedman/pi-ai-meeting@v1.4.2
+pi install git:github.com/ArnoldRedman/pi-ai-meeting@v1.5.0
 
 # npm
 pi install npm:pi-ai-meeting
@@ -69,13 +69,17 @@ pi remove git:github.com/ArnoldRedman/pi-ai-meeting
 /ai-meeting:config
 ```
 
-交互式逐席选择 **供应商 → 模型 → 思考档位**（只列出你本机真实可用、且该模型确实支持的档位）。也可以用 `/ai-meeting:config raw` 直接用编辑器改 JSON。
+打开交互式设置面板（类似 `open-tui` 的浮层界面），不用从头重配全部席位：
+
+- **席位页**：按席位单独替换模型（`m` 键直接模糊搜索可用模型）、按 `Space` 快速切换思考档位、按 `Enter` 编辑单席（模型/档位/简称/备注/删除）、按 `a`/`d` 增删席位；修改立即自动保存并实时校验。
+- **设置页**：切换中/英文界面与会议语言（`language: "zh" | "en"`）、重置默认席位、跳转原始 JSON 编辑器（等同 `/ai-meeting:config raw`）。
 
 配置写在 pi 配置目录下的 `ai-meeting.json`（通常是 `~/.pi/agent/ai-meeting.json`）：
 
 ```json
 {
   "version": 1,
+  "language": "zh",
   "seats": [
     { "provider": "anthropic", "model": "claude-opus-4", "thinking": "high", "name": "opus", "note": "结构最清，保守" }
   ]
@@ -264,7 +268,7 @@ node tests/config.test.mjs       # 坏配置不被误当成"没配置"，校验�
 
 发 npm 包前留意 `package.json` 的 `files`：新增资源目录（如 `extensions/`）必须加进去，否则 npm 路线装出来的包会缺东西。
 
-发版：改 `package.json` 的 `version` → 提交 → `git tag -a v1.4.2 -m v1.4.2 && git push --tags`；钉版本的用法是 `pi install git:github.com/ArnoldRedman/pi-ai-meeting@v1.4.2`。
+发版：改 `package.json` 的 `version` → 提交 → `git tag -a v1.5.0 -m v1.5.0 && git push --tags`；钉版本的用法是 `pi install git:github.com/ArnoldRedman/pi-ai-meeting@v1.5.0`。
 
 发到 npm 后即可用 `pi install npm:pi-ai-meeting`：
 

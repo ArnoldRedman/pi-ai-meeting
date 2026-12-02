@@ -27,5 +27,7 @@ assert.equal(stanceOf(cleanText(polluted)), "首轮先出结论，有实质分�
 assert.equal(stanceOf(cleanText(clean)), "先给出各方向的票型图，再给出主持人的汇总意见。");
 assert.equal(stanceOf("没有结论行"), null, "没有【结论】时应返回 null");
 assert.equal(stanceOf("【结论】第一版\n又改了\n【结论】最终版"), "最终版", "应取最后一次出现的结论");
+assert.equal(stanceOf("Analysis...\n[Conclusion] Ship the overlay panel."), "Ship the overlay panel.", "应支持英文 [Conclusion]");
+assert.equal(stanceOf("[Conclusion]: First\n[Conclusion]: Final"), "Final", "英文应取最后一次出现的结论");
 
 console.log("cleanText / stanceOf 自检通过");

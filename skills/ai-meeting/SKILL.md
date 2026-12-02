@@ -23,13 +23,14 @@ description: |
 
 席位表在 pi 配置目录下的 `ai-meeting.json`，通常是 `~/.pi/agent/ai-meeting.json`（准确路径看 `/ai-meeting:config` 的输出）。
 
-- **文件不存在**，或用户想换席位的模型 → **让用户运行 `/ai-meeting:config`**。它交互式地逐席选"供应商 → 模型 → 思考档位"，只列出真实可用、且该模型支持的档位；`/ai-meeting:config raw` 则直接用编辑器改 JSON。
+- **文件不存在**，或用户想换席位的模型 → **让用户运行 `/ai-meeting:config`**。它会打开交互式浮层面板，直接按席位单独替换模型、切换思考档位、增删席位、编辑简称/备注、切换中英文界面；`/ai-meeting:config raw`（或在面板「设置」页里选择）则直接用编辑器改 JSON。
 - **绝对不要自己编模型 id**：不在注册表里的模型会让那个席位 0 秒硬失败。要列可选模型用 `pi --list-models`。
-- 这个文件归用户：`provider`/`model`/`thinking` **绝不要自己改**（要换模型让用户跑 `/ai-meeting:config`）。**唯一例外**是下面那节——占位名改名和写回备注。
+- 这个文件归用户：`provider`/`model`/`thinking`/`language` **绝不要自己改**（要换模型或改语言让用户跑 `/ai-meeting:config`）。**唯一例外**是下面那节——占位名改名和写回备注。
 
 ```json
 {
   "version": 1,
+  "language": "zh",
   "seats": [
     { "provider": "anthropic", "model": "claude-opus-4", "thinking": "high", "name": "opus", "note": "结构最清，保守" }
   ]
@@ -38,6 +39,7 @@ description: |
 
 | 字段 | 含义 |
 |---|---|
+| `language` | 可选，`"zh"`（默认）或 `"en"`；控制 `/ai-meeting:config` 面板语言，为 `"en"` 时调用 `meeting.js` 同步传 `language: "en"` 并以英文出题/汇总（每席末行用 `[Conclusion]`） |
 | `provider` / `model` | 必须是注册表里真实存在的组合；传给子会话时拼成 `provider/model:thinking` |
 | `thinking` | 必须是该模型 `thinkingLevelMap` 里非 null 的档（交互式配置只会列合法档位） |
 | `name` | 席位简称：用作子会话 key 和"谁改了什么主意"的标签，**必须唯一**（占位名 `seat` 除外，见下） |

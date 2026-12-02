@@ -14,19 +14,37 @@ const ext = readSource("../extensions/ai-meeting.ts");
 const mod = await importTs(
   [
     'import { readFileSync } from "node:fs";',
-    "type Config = any; type Seat = any; type ModelRegistry = any;",
+    "type Config = any; type Seat = any; type ModelRegistry = any; type Model = any; type Language = 'zh' | 'en'; type SeatMetaPatch = any;",
     `const LEVELS = ${grabConst(ext, "LEVELS")};`,
     `const MAX_SEATS = ${grabConst(ext, "MAX_SEATS")};`,
     `const NAME_PATTERN = ${grabConst(ext, "NAME_PATTERN")};`,
     `const PLACEHOLDER = ${grabConst(ext, "PLACEHOLDER")};`,
+    grab(ext, "normalizeLanguage"),
+    grab(ext, "levelsFor"),
+    grab(ext, "defaultLevel"),
     grab(ext, "validateShape"),
     grab(ext, "validate"),
     grab(ext, "readConfig"),
     grab(ext, "assembleSeats"),
-    "export { validate, readConfig, assembleSeats };",
+    grab(ext, "replaceSeatModel"),
+    grab(ext, "cycleSeatThinking"),
+    grab(ext, "addSeat"),
+    grab(ext, "removeSeat"),
+    grab(ext, "updateSeatMeta"),
+    "export { normalizeLanguage, validate, readConfig, assembleSeats, replaceSeatModel, cycleSeatThinking, addSeat, removeSeat, updateSeatMeta };",
   ].join("\n"),
 );
-const { validate, readConfig, assembleSeats } = mod;
+const {
+  normalizeLanguage,
+  validate,
+  readConfig,
+  assembleSeats,
+  replaceSeatModel,
+  cycleSeatThinking,
+  addSeat,
+  removeSeat,
+  updateSeatMeta,
+} = mod;
 
 // 模型都在注册表里，除非点名说不存在
 const registry = { find: (provider, model) => model !== "missing-model" };
@@ -124,4 +142,67 @@ assert.ok(
   "占位名不影响真实简称的去重",
 );
 console.log("name/note 认模型不认序号，换模型回到占位名 seat，真实简称仍去重");
+
+// ---- 7) 多语言校验与规范化 ----
+assert.equal(normalizeLanguage(undefined), "zh");
+assert.equal(normalizeLanguage("zh"), "zh");
+assert.equal(normalizeLanguage("en"), "en");
+assert.equal(normalizeLanguage("fr"), "zh");
+assert.deepEqual(validate({ version: 1, language: "en", seats: [seat()] }, registry, "en"), []);
+const badLang = validate({ version: 1, language: "ja", seats: [seat()] }, registry, "en");
+assert.ok(badLang.some((p) => p.includes("language")), `非法 language 应被提示，实际 ${JSON.stringify(badLang)}`);
+const enEmpty = validate({ seats: [] }, registry, "en");
+assert.deepEqual(enEmpty, ["seats cannot be empty"]);
+
+// ---- 8) 单席位编辑：换模型 / 切档位 / 增删 / 改名改备注 ----
+const modelLowHigh = { provider: "p2", id: "m-new", thinkingLevelMap: { low: 1, high: 2 } };
+const modelSame = { provider: "zhuzi", id: "deepseek-flash", thinkingLevelMap: { low: 1, high: 2 } };
+const initialSeats = [
+  { provider: "zhuzi", model: "deepseek-flash", thinking: "high", name: "astra", note: "前提敏感" },
+  { provider: "zhuzi", model: "gpt-6.2-sol", thinking: "medium", name: "gsol", note: "保守" },
+];
+
+// 只换第 1 席模型，第 2 席必须原样不动；第 1 席回到占位名并清 note，且保留兼容档位 high
+const replaced = replaceSeatModel(initialSeats, 0, modelLowHigh);
+assert.equal(replaced[0].provider, "p2");
+assert.equal(replaced[0].model, "m-new");
+assert.equal(replaced[0].thinking, "high");
+assert.equal(replaced[0].name, "seat");
+assert.equal(replaced[0].note, undefined);
+assert.deepEqual(replaced[1], initialSeats[1], "替换单席不应改动其他席位");
+
+// 换模型时原档位不支持 → 自动回退到新模型默认档位
+const replacedFallback = replaceSeatModel(initialSeats, 1, modelLowHigh);
+assert.equal(replacedFallback[1].thinking, "high", "medium 不在 {low, high} 中时应回退到 high");
+
+// 选回同一个模型 → 保留原 name 与 note
+const replacedSame = replaceSeatModel(initialSeats, 0, modelSame);
+assert.equal(replacedSame[0].name, "astra");
+assert.equal(replacedSame[0].note, "前提敏感");
+
+// 切档位：只在模型支持列表里循环，支持反向
+const cycledFwd = cycleSeatThinking(initialSeats, 0, modelSame, 1);
+assert.equal(cycledFwd[0].thinking, "low");
+const cycledBack = cycleSeatThinking(cycledFwd, 0, modelSame, -1);
+assert.equal(cycledBack[0].thinking, "high");
+
+// 添加与删除：上限 MAX_SEATS，且至少保留 1 席
+const added = addSeat(initialSeats, modelLowHigh);
+assert.equal(added.length, 3);
+assert.equal(added[2].name, "seat");
+assert.equal(added[2].thinking, "high");
+const removed = removeSeat(added, 1);
+assert.equal(removed.length, 2);
+assert.equal(removed[1].model, "m-new");
+assert.equal(removeSeat([initialSeats[0]], 0).length, 1, "最后 1 席不许删掉");
+
+// 编辑简称与备注：留空恢复占位名 / 清除备注
+const editedMeta = updateSeatMeta(initialSeats, 0, { name: "  ", note: "  " });
+assert.equal(editedMeta[0].name, "seat");
+assert.equal(editedMeta[0].note, undefined);
+const renamed = updateSeatMeta(initialSeats, 0, { name: " ds ", note: " 稳 " });
+assert.equal(renamed[0].name, "ds");
+assert.equal(renamed[0].note, "稳");
+
+console.log("单席编辑与多语言自检通过");
 console.log("config 自检通过");
